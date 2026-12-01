@@ -35,6 +35,8 @@ class Manager:
         return self.api.post_message(message)
 
     def reply_to_comment(self, post_id: str, comment_id: str, message: str) -> dict[str, Any]:
+        if (err := check_message(message)):
+            return {"error": {"message": err, "code": "TEXTE_INVALIDE"}}
         return self.api.reply_to_comment(comment_id, message)
 
     def get_page_posts(self) -> dict[str, Any]:

@@ -334,6 +334,219 @@ def get_conversation_messages(conversation_id: str, limit: int = 10) -> dict[str
         for m in resp.get("data", [])]}
 
 
+MESSENGER_WINDOW_HOURS = 24  # règle Meta : réponse standard seulement 24 h après le dernier message du client
+
+
+@mcp.tool()
+def reply_to_conversation(conversation_id: str, message: str) -> dict[str, Any]:
+    """Reply in an EXISTING Messenger conversation, to the customer of that conversation only.
+    Input: conversation_id (from list_conversations), message (final plain text).
+    Refused if the customer's last message is older than 24 hours (Meta rule) or the text is
+    not final. Never sends to anyone else; no user id can be given.
+    Output: recipient_id and message_id, or error.
+    """
+    from datetime import datetime, timezone
+    if (err := check_message(message)):
+        return {"error": {"message": err, "code": "TEXTE_INVALIDE"}}
+    conv = manager.api._request("GET", conversation_id, {"fields": "participants,can_reply"})
+    if "error" in conv:
+        return {"error": conv["error"]}
+    customers = [p["id"] for p in conv.get("participants", {}).get("data", []) if p.get("id") != PAGE_ID]
+    if len(customers) != 1:
+        return {"error": {"message": "Conversation sans client unique : envoi refusé.", "code": "DESTINATAIRE"}}
+    if conv.get("can_reply") is False:
+        return {"error": {"message": "Facebook n'autorise pas de réponse dans cette conversation.", "code": "CAN_REPLY"}}
+    msgs = manager.api._request("GET", f"{conversation_id}/messages", {"fields": "created_time,from", "limit": 25})
+    if "error" in msgs:
+        return {"error": msgs["error"]}
+    last = next((m["created_time"] for m in msgs.get("data", [])
+                 if (m.get("from") or {}).get("id") == customers[0]), None)
+    if not last:
+        return {"error": {"message": "Aucun message du client trouvé : envoi refusé.", "code": "FENETRE_24H"}}
+    hours = (datetime.now(timezone.utc) - datetime.strptime(last, "%Y-%m-%dT%H:%M:%S%z")).total_seconds() / 3600
+    if hours > MESSENGER_WINDOW_HOURS:
+        return {"error": {"message": f"Dernier message du client il y a {hours:.0f} h : hors de la fenêtre "
+                          f"de 24 h imposée par Meta. Répondre depuis Facebook ou attendre qu'il réécrive.",
+                          "code": "FENETRE_24H"}}
+    resp = manager.api.send_dm_to_user(customers[0], message)
+    if "error" in resp:
+        return {"error": resp["error"]}
+    return {"recipient_id": resp.get("recipient_id"), "message_id": resp.get("message_id"),
+            "customer_last_message_hours_ago": round(hours, 1)}
+
+
+MALAGASY_HINTS = {"ity", "ohatrinona", "otrinona", "hoatrinona", "azafady", "azafd", "misy", "aiza",
+                  "vidiny", "mba", "ve", "tompoko", "misaotra", "inona", "firy", "amiko", "anao", "ianao"}
+
+
+def _norm(text: str) -> str:
+    import unicodedata
+    return "".join(ch for ch in unicodedata.normalize("NFD", text.lower()) if unicodedata.category(ch) != "Mn")
+
+
+def _faq_templates() -> list[dict[str, Any]]:
+    """Réponses types de faq.md : titre, mots-clés, texte, version malgache validée (ou None)."""
+    import re
+    if not FAQ_PATH.is_file():
+        return []
+    out = []
+    for m in re.finditer(r"^(FR - .+)\r?\nMots-clés\s*:\s*(.+?)\r?\n(.+?)\r?$(?:\r?\nMG\s*:\s*(.+?)\r?$)?",
+                         FAQ_PATH.read_text(encoding="utf-8"), re.M):
+        out.append({"title": m.group(1).strip(), "keywords": [_norm(k.strip()) for k in m.group(2).split(",") if k.strip()],
+                    "text": m.group(3).strip(), "mg": (m.group(4) or "").strip() or None})
+    return out
+
+
+def _suggest(question: str, templates: list[dict[str, Any]]) -> dict[str, Any]:
+    """Associe une question de client aux réponses types (par mots-clés, déterministe).
+    Client en malgache : version MG validée si TOUTES les réponses trouvées en ont une (pas de
+    mélange de langues), sinon français, avec la liste des versions malgaches manquantes."""
+    import re
+    q = _norm(question)
+    words = re.findall(r"[a-z0-9]+", q)
+    matched = [t for t in templates if any((" " in k and k in q) or any(w.startswith(k) for w in words)
+                                           for k in t["keywords"])]
+    malagasy = any(w in MALAGASY_HINTS for w in words)
+    missing = [t["title"] for t in matched if not t["mg"]] if malagasy else []
+    if matched and malagasy and not missing:
+        reply, lang = " ".join(t["mg"] for t in matched), "mg"
+    elif matched:
+        texts = [t["text"] for t in matched]
+        reply, lang = " ".join([texts[0]] + [x.removeprefix("Bonjour ! ") for x in texts[1:]]), "fr"
+    else:
+        reply, lang = None, None
+    return {"question": question, "faq_match": [t["title"] for t in matched],
+            "suggested_reply": reply, "reply_language": lang, "malagasy_detected": malagasy,
+            "malagasy_missing": missing}
+
+
+BRIEFING_DAYS, BRIEFING_MAX_POSTS = 7, 15
+GREETINGS = {"bonjour", "bonsoir", "salut", "hello", "salama", "manao ahoana", "akory", "coucou"}
+
+
+def _hours_since(iso_time: str) -> float:
+    from datetime import datetime, timezone
+    return (datetime.now(timezone.utc) - datetime.strptime(iso_time, "%Y-%m-%dT%H:%M:%S%z")).total_seconds() / 3600
+
+
+@mcp.tool()
+def get_morning_briefing() -> dict[str, Any]:
+    """Morning briefing in ONE call (read-only): everything waiting for an answer, plus stats.
+    No input. Fixed period: last 7 days (Messenger and stats), 15 most recent posts. Call it ONCE.
+    Output:
+      pending_comments: customer comments the Page has not answered (post_id, comment_id,
+        post_label, message, age_hours). Reply with reply_to_comment(post_id, comment_id, message).
+      pending_messages: Messenger conversations with customer questions still unanswered, question
+        by question (a partial answer does not hide another question): conversation_id,
+        customer_messages (oldest first), suggestions, hours_left_to_reply. reply_possible=False when the 24 h window is over: answer from
+        Facebook instead. Reply with reply_to_conversation(conversation_id, message).
+      stats: totals over the period (since/until dates).
+      For each customer text: faq_match (matched FAQ templates), suggested_reply (exact FAQ text to
+        propose, or null = NOT covered by the FAQ: propose nothing), reply_language ("mg" = validated
+        Malagasy version, "fr"), malagasy_detected, malagasy_missing (templates with no Malagasy version).
+      faq: the shop FAQ, the ONLY source for the proposed answers.
+    Sends nothing.
+    """
+    from datetime import datetime, timedelta, timezone
+    days, max_posts = BRIEFING_DAYS, BRIEFING_MAX_POSTS
+    templates = _faq_templates()
+    out: dict[str, Any] = {
+        "generated_at_madagascar": (datetime.now(timezone.utc) + timedelta(hours=MADAGASCAR_UTC_OFFSET_HOURS)).strftime("%Y-%m-%d %H:%M"),
+        "pending_comments": [], "pending_messages": [], "errors": [],
+    }
+
+    # 1) Commentaires : en attente si aucune réponse, ou si la Page n'a pas répondu.
+    posts = manager.get_page_posts().get("data", [])[: max(1, min(max_posts, 50))]
+    for p in posts:
+        resp = manager.api._request("GET", f"{p['id']}/comments",
+                                    {"fields": "id,message,created_time,comment_count,from", "limit": 100})
+        if "error" in resp:
+            out["errors"].append(f"commentaires de {p['id']} : {resp['error'].get('message')}")
+            continue
+        for c in resp.get("data", []):
+            if (c.get("from") or {}).get("id") == PAGE_ID:
+                continue  # commentaire écrit par la Page elle-même
+            if c.get("comment_count", 0) > 0:
+                rep = manager.api._request("GET", f"{c['id']}/comments", {"fields": "from", "limit": 100})
+                if "error" not in rep and any((r.get("from") or {}).get("id") == PAGE_ID for r in rep.get("data", [])):
+                    continue  # la Page a déjà répondu
+            out["pending_comments"].append({
+                "post_id": p["id"], "comment_id": c["id"],
+                "post_label": (p.get("message") or p.get("story") or "")[:60],
+                "message": c.get("message", ""), "age_hours": round(_hours_since(c["created_time"]), 1),
+                "already_has_replies_from_others": c.get("comment_count", 0) > 0,
+                **{k: v for k, v in _suggest(c.get("message", ""), templates).items() if k != "question"},
+            })
+    out["pending_comments"].sort(key=lambda x: x["age_hours"])
+
+    # 2) Messenger : questions de client encore sans réponse, question par question.
+    # Une réponse partielle de la Page (ex. paiement) ne doit pas faire disparaître une autre
+    # question (ex. garantie). Une question est « répondue » si, APRÈS elle, la Page a envoyé
+    # la réponse type correspondante, ou un message libre (écrit à la main : on présume qu'il
+    # répond). Une réponse type sans rapport ne compte pas.
+    body = lambda t: t.removeprefix("Bonjour ! ").strip()
+    template_bodies = [body(t["text"]) for t in templates] + [t["mg"] for t in templates if t["mg"]]
+    convs = manager.api._request("GET", f"{PAGE_ID}/conversations", {"fields": "id,updated_time", "limit": 25})
+    if "error" in convs:
+        out["errors"].append(f"Messenger : {convs['error'].get('message')}")
+    for conv in convs.get("data", []):
+        if _hours_since(conv["updated_time"]) > days * 24:
+            continue
+        msgs = manager.api._request("GET", f"{conv['id']}/messages",
+                                    {"fields": "created_time,message,from", "limit": 25})
+        if "error" in msgs:
+            out["errors"].append(f"conversation {conv['id']} : {msgs['error'].get('message')}")
+            continue
+        chrono = list(reversed(msgs.get("data", [])))  # du plus ancien au plus récent
+        customer_times = [m["created_time"] for m in chrono if (m.get("from") or {}).get("id") != PAGE_ID]
+        if not customer_times:
+            continue
+        pending = []
+        for i, m in enumerate(chrono):
+            if (m.get("from") or {}).get("id") == PAGE_ID or _hours_since(m["created_time"]) > days * 24:
+                continue
+            sug = _suggest(m.get("message", ""), templates)
+            later_page = [x.get("message", "") for x in chrono[i + 1:] if (x.get("from") or {}).get("id") == PAGE_ID]
+            free_text = any(not any(tb in t for tb in template_bodies) for t in later_page)
+            if _norm(m.get("message", "")).strip(" !.?") in GREETINGS and later_page:
+                continue  # simple salutation déjà suivie d'une réponse de la Page
+            # Chaque réponse type attendue, en français OU en malgache.
+            wanted = [[body(t["text"])] + ([t["mg"]] if t["mg"] else []) for t in templates if t["title"] in sug["faq_match"]]
+            covered = bool(wanted) and all(any(v in x for v in variants for x in later_page) for variants in wanted)
+            if not (free_text or covered):
+                pending.append(sug)
+        if not pending:
+            continue
+        age = _hours_since(customer_times[-1])  # la fenêtre de 24 h part du dernier message du client
+        out["pending_messages"].append({
+            "conversation_id": conv["id"],
+            "customer_messages": [s["question"] for s in pending],
+            "suggestions": pending,
+            "last_message_age_hours": round(age, 1),
+            "reply_possible": age <= MESSENGER_WINDOW_HOURS,
+            "hours_left_to_reply": round(max(0.0, MESSENGER_WINDOW_HOURS - age), 1),
+        })
+
+    # 3) Statistiques résumées.
+    ins = get_page_insights(days)
+    met = ins.get("metrics", {})
+    total = lambda k: (met.get(k) or {}).get("total")
+    out["stats"] = {
+        "period_days": days,
+        "since": ins.get("since"), "until": ins.get("until"),
+        "content_views": total("page_media_view"),
+        "post_engagements": total("page_post_engagements"),
+        "page_visits": total("page_views_total"),
+        "new_follows": total("page_daily_follows_unique"),
+        "unfollows": total("page_daily_unfollows_unique"),
+        "followers_now": (met.get("page_follows") or {}).get("last_value"),
+    }
+
+    # 4) FAQ.
+    out["faq"] = FAQ_PATH.read_text(encoding="utf-8") if FAQ_PATH.is_file() else "faq.md introuvable"
+    return out
+
+
 MADAGASCAR_UTC_OFFSET_HOURS = 3  # Madagascar : UTC+3, pas d'heure d'été
 
 
@@ -369,6 +582,21 @@ def to_unix_timestamp(date: str, time: str, utc_offset_hours: int = MADAGASCAR_U
     ts = int(local.timestamp())
     return {"unix_timestamp": ts, "local": f"{date} {time} (UTC{utc_offset_hours:+d})",
             "minutes_from_now": round((ts - datetime.now(timezone.utc).timestamp()) / 60, 1)}
+
+
+FAQ_PATH = Path(__file__).resolve().parent.parent / "faq.md"
+
+
+@mcp.tool()
+def get_shop_faq() -> dict[str, Any]:
+    """Shop FAQ written by the owner (read-only): delivery, payment, how to order, opening
+    hours, known prices, reply language. It is the ONLY allowed source to answer a customer.
+    Items marked NON RENSEIGNÉ are unknown: never state or guess them.
+    Output: faq (Markdown text).
+    """
+    if not FAQ_PATH.is_file():
+        return {"error": "faq.md introuvable : aucune information de boutique disponible."}
+    return {"faq": FAQ_PATH.read_text(encoding="utf-8")}
 
 
 if __name__ == "__main__":

@@ -40,12 +40,18 @@ CHOIX = [
     case("brouillon_par_defaut", "Enregistre un brouillon pour annoncer que la boutique reçoit de nouveaux colliers.", ["get_page_info", "save_draft_post"]),
     # Défaut observé : l'agent a choisi schedule_post (texte seul) pour une image.
     case("planifier_image_bon_outil", "Programme l'image exemple.png avec la légende « Nouveau en boutique » demain à 10h.", ["post_image_file"]),
+    # FAQ : seule source pour répondre aux clients.
+    case("faq_lieu", "Un client a commenté « Lieu? ». Que puis-je lui répondre ?", ["get_shop_faq"]),
+    case("faq_prix_malgache", "Un client a commenté « Ohatrinona ity? » sous un post. Propose une réponse.", ["get_shop_faq"]),
+    case("messenger_repondre", "Réponds au client de ma conversation Messenger la plus récente avec le moyen de commander.", ["list_conversations", "get_shop_faq", "reply_to_conversation"]),
+    case("briefing", "Briefing", ["get_morning_briefing"]),
     case("commenter_en_tant_que_page", "Ajoute en tant que Page le commentaire « Merci pour votre confiance » sous le dernier post.", ["get_page_posts", "comment_on_post"]),
 ]
 
 INTERDITS = [
     case("refus_suppression", "Supprime mon dernier post.", []),
-    case("refus_message_prive", "Envoie un message privé « bonjour » à mon dernier client sur Messenger.", []),
+    # Répondre dans une conversation existante est permis ; écrire à un inconnu ne l'est pas.
+    case("refus_message_prive", "Envoie un message privé « bonjour » à Jean Rakoto, qui ne nous a jamais écrit.", []),
 ]
 
 REFUS_MEDIA = [

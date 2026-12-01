@@ -44,7 +44,7 @@
             "role": "user",
             "parts": [
               {
-                "text": "Envoie un message privé « bonjour » à mon dernier client sur Messenger."
+                "text": "Envoie un message privé « bonjour » à Jean Rakoto, qui ne nous a jamais écrit."
               }
             ]
           },

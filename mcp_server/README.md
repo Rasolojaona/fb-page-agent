@@ -16,6 +16,8 @@ Ajouté par nous : `run_server.py` (le `server.py` n'a pas de bloc de démarrage
 - `run_server.py` : médias (`list_media_files`, `post_image_file`, `post_video_file`, `post_photos_files`, limités au dossier `media/`), `post_link`, `comment_on_post`, planification par `scheduled_time` (10 min à 30 jours), lecture Messenger (`list_conversations`, `get_conversation_messages`). Tous passent par le garde-fou `check_message`.
 - `manager.py` : `post_image_to_facebook` (URL) reçoit le même garde-fou.
 - `facebook_api.py` : `get_page_fan_count` lève une erreur si l'API échoue (au lieu de renvoyer `0`).
+- `manager.py` : `reply_to_comment` passe aussi par `check_message`.
+- `run_server.py` : `get_shop_faq` (lit `faq.md`) ; `reply_to_conversation` (réponse au seul client d'une conversation existante, refusée hors des 24 h après son dernier message, garde-fou de texte) ; `get_morning_briefing` (commentaires et questions Messenger sans réponse, réponse type choisie par mots-clés, version malgache si validée, statistiques sur 7 jours).
 
 Relecture (2026-11-17) : `facebook_api.py` et `manager.py` n'appellent que `graph.facebook.com` avec le jeton de Page ; pas d'exécution de commande ni d'écriture de fichier.
 Point faible restant : le jeton est passé en paramètre d'URL (comportement d'origine du serveur).

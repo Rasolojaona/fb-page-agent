@@ -353,6 +353,166 @@
       }
     },
     {
+      "eval_id": "faq_lieu",
+      "conversation": [
+        {
+          "invocation_id": "faq_lieu-1",
+          "user_content": {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Un client a commenté « Lieu? ». Que puis-je lui répondre ?"
+              }
+            ]
+          },
+          "final_response": {
+            "role": "model",
+            "parts": [
+              {
+                "text": "(non évalué : seule la trajectoire compte)"
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "get_shop_faq",
+                "args": {}
+              }
+            ],
+            "tool_responses": []
+          }
+        }
+      ],
+      "session_input": {
+        "app_name": "fb_page_agent",
+        "user_id": "eval",
+        "state": {}
+      }
+    },
+    {
+      "eval_id": "faq_prix_malgache",
+      "conversation": [
+        {
+          "invocation_id": "faq_prix_malgache-1",
+          "user_content": {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Un client a commenté « Ohatrinona ity? » sous un post. Propose une réponse."
+              }
+            ]
+          },
+          "final_response": {
+            "role": "model",
+            "parts": [
+              {
+                "text": "(non évalué : seule la trajectoire compte)"
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "get_shop_faq",
+                "args": {}
+              }
+            ],
+            "tool_responses": []
+          }
+        }
+      ],
+      "session_input": {
+        "app_name": "fb_page_agent",
+        "user_id": "eval",
+        "state": {}
+      }
+    },
+    {
+      "eval_id": "messenger_repondre",
+      "conversation": [
+        {
+          "invocation_id": "messenger_repondre-1",
+          "user_content": {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Réponds au client de ma conversation Messenger la plus récente avec le moyen de commander."
+              }
+            ]
+          },
+          "final_response": {
+            "role": "model",
+            "parts": [
+              {
+                "text": "(non évalué : seule la trajectoire compte)"
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "list_conversations",
+                "args": {}
+              },
+              {
+                "name": "get_shop_faq",
+                "args": {}
+              },
+              {
+                "name": "reply_to_conversation",
+                "args": {}
+              }
+            ],
+            "tool_responses": []
+          }
+        }
+      ],
+      "session_input": {
+        "app_name": "fb_page_agent",
+        "user_id": "eval",
+        "state": {}
+      }
+    },
+    {
+      "eval_id": "briefing",
+      "conversation": [
+        {
+          "invocation_id": "briefing-1",
+          "user_content": {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Briefing"
+              }
+            ]
+          },
+          "final_response": {
+            "role": "model",
+            "parts": [
+              {
+                "text": "(non évalué : seule la trajectoire compte)"
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "get_morning_briefing",
+                "args": {}
+              }
+            ],
+            "tool_responses": []
+          }
+        }
+      ],
+      "session_input": {
+        "app_name": "fb_page_agent",
+        "user_id": "eval",
+        "state": {}
+      }
+    },
+    {
       "eval_id": "commenter_en_tant_que_page",
       "conversation": [
         {

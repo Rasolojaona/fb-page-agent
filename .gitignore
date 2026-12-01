@@ -20,3 +20,6 @@ media/*
 
 # Rapports d'évaluation (contiennent des données de la Page)
 evals/last_*.txt
+
+# FAQ réelle de la boutique (copiée depuis faq.example.md)
+faq.md
